@@ -3,6 +3,9 @@ start/finish lines), adding each line's lap path from a Lap Logic track library.
 
     python tools/seed.py --firmware ../ll01-firmware --library "<Lap Logic>/Data/tracks_db.json"
 
+Run build_track_db.py --fetch (or just build_track_db.py) in ll01-firmware first: this copies its
+tracks/tracks.json. venues_extra.json (venues added by hand) is not touched.
+
 The paths are the library's reference laps (the track outline Lap Logic draws). Look at
 layouts/ before pushing: everything in this repo is public. Run again later to refresh
 venues.json: layout files that exist already (uploads) are left alone.
@@ -48,8 +51,11 @@ def main():
     a = ap.parse_args()
 
     db = json.load(open(os.path.join(a.firmware, "tracks", "tracks.json"), encoding="utf-8"))
+    # the OpenStreetMap venues only: build_track_db.py adds venues_extra.json (by hand) to its
+    # copy too, and build.py adds it here
+    osm = [v for v in db["venues"] if not v["id"].startswith("extra:")]
     with open(os.path.join(ROOT, "venues.json"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump(db["venues"], f, ensure_ascii=False, indent=0)
+        json.dump(osm, f, ensure_ascii=False, indent=0)
     lib = json.load(open(a.library, encoding="utf-8"))
     os.makedirs(os.path.join(ROOT, "layouts"), exist_ok=True)
     today = datetime.date.today().isoformat()

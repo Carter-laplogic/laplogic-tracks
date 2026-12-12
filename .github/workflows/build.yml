@@ -3,9 +3,9 @@ name: Tracks
 on:
   push:
     branches: [main]
-    paths: ["layouts/**", "venues.json", "tools/**", "service/**"]
+    paths: ["layouts/**", "venues.json", "venues_extra.json", "tools/**", "service/**"]
   pull_request:
-    paths: ["layouts/**", "venues.json", "tools/**", "service/**"]
+    paths: ["layouts/**", "venues.json", "venues_extra.json", "tools/**", "service/**"]
   workflow_dispatch:
 
 permissions:
