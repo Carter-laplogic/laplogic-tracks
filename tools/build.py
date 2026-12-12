@@ -7,6 +7,9 @@ Inputs
   venues.json       kart tracks and race circuits from OpenStreetMap ("kind": karting /
                     circuit), (c) OpenStreetMap contributors, ODbL 1.0
                     (refreshed with ll01-firmware/tools/build_track_db.py --fetch, then seed.py)
+  venues_extra.json venues added by hand ("id": "extra:..."), each with its "source": tracks
+                    OpenStreetMap does not have as a track (street circuits, Mount Panorama,
+                    closed ones iRacing still has). A refresh of venues.json leaves them alone
   layouts/*.json    one start/finish line + lap path per track layout (uploads land here)
 
 Output
@@ -32,9 +35,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from same_layout import build_trace, same_layout  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ATTRIBUTION = ("Venues (c) OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright). "
+ATTRIBUTION = ("Venues (c) OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright), "
+               "and a few added by hand (\"id\": \"extra:...\", each with its source). "
+               "Towns: GeoNames (geonames.org), CC BY 4.0. "
                "Start/finish lines and laps from Lap Logic users, ODbL 1.0.")
 ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+EXTRA_ID_RE = re.compile(r"^extra:[a-z0-9]+(-[a-z0-9]+)*$")
+VENUE_KEYS = ["id", "name", "short", "kind", "lat", "lon", "radius_m", "country", "city"]
 
 
 def dist_m(lat1, lon1, lat2, lon2):
@@ -140,6 +147,57 @@ def check_layout(path, l, errors):
             bad("the path is not a closed lap (its ends are more than 80 m apart)")
 
 
+def load_extra(venues, errors):
+    """venues_extra.json, checked: what to add to the OpenStreetMap venues."""
+    path = os.path.join(ROOT, "venues_extra.json")
+    if not os.path.exists(path):
+        return []
+    try:
+        extra = json.load(open(path, encoding="utf-8"))
+    except ValueError as e:
+        errors.append(f"venues_extra.json: not JSON ({e})")
+        return []
+    ids = {v["id"] for v in venues}
+    out = []
+    for i, x in enumerate(extra):
+        def bad(msg):
+            errors.append(f"venues_extra.json [{i}] {x.get('id', '')}: {msg}")
+        n = len(errors)
+        if not EXTRA_ID_RE.match(str(x.get("id", ""))):
+            bad('id must be "extra:" + lower case, digits, dashes')
+        elif x["id"] in ids:
+            bad("id used twice")
+        if not isinstance(x.get("name"), str) or not 2 <= len(x["name"].strip()) <= 60:
+            bad("name must be 2 to 60 characters")
+        if x.get("kind") not in ("karting", "circuit"):
+            bad('kind must be "karting" or "circuit" (what Lap Logic and the logger know)')
+        lat, lon = x.get("lat"), x.get("lon")
+        if not (isinstance(lat, (int, float)) and isinstance(lon, (int, float)) and abs(lat) <= 90 and abs(lon) <= 180):
+            bad("lat / lon missing")
+        elif abs(lat) < 6 and abs(lon) < 6:
+            bad("near 0, 0 (made-up coordinates?)")
+        if not (isinstance(x.get("radius_m"), int) and 150 <= x["radius_m"] <= 3000):
+            bad("radius_m must be a whole number of metres, 150..3000")
+        if not isinstance(x.get("country", ""), str) or len(x.get("country", "")) not in (0, 2):
+            bad("country must be a two-letter code")
+        if not isinstance(x.get("source"), str) or len(x["source"].strip()) < 10:
+            bad("source: say where the position comes from")
+        if len(errors) > n:
+            continue
+        ids.add(x["id"])
+        v = {k: x.get(k, "") for k in VENUE_KEYS}
+        v["short"] = short_name(ascii_name(v["short"] or v["name"]))
+        v["source"] = x["source"]
+        # OpenStreetMap may have it by now: then the hand-made one can go
+        same = [o for o in venues if o["kind"] == v["kind"] and abs(o["lat"] - v["lat"]) < 0.05
+                and dist_m(o["lat"], o["lon"], v["lat"], v["lon"]) <= max(o["radius_m"], v["radius_m"])]
+        if same:
+            print(f"note: {v['id']} ({v['name']}) has an OpenStreetMap venue at its place now: "
+                  f"{same[0]['id']} ({same[0]['name']}); take it out of venues_extra.json if it is the same")
+        out.append(v)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="check only, do not write tracks.json")
@@ -147,6 +205,8 @@ def main():
 
     venues = json.load(open(os.path.join(ROOT, "venues.json"), encoding="utf-8"))
     errors, layouts, traces = [], [], {}
+    extra = load_extra(venues, errors)
+    venues = sorted(venues + extra, key=lambda v: (v["lat"], v["lon"]))
     for path in sorted(glob.glob(os.path.join(ROOT, "layouts", "*.json"))):
         try:
             l = json.load(open(path, encoding="utf-8"))
@@ -180,7 +240,8 @@ def main():
         print("\n".join(errors))
         sys.exit(1)
     karts = sum(1 for v in venues if v.get("kind", "karting") == "karting")
-    print(f"{len(venues)} venues ({karts} karting, {len(venues) - karts} circuits), {len(layouts)} layouts OK")
+    print(f"{len(venues)} venues ({karts} karting, {len(venues) - karts} circuits; {len(extra)} added by hand), "
+          f"{len(layouts)} layouts OK")
     if a.check:
         return
     order = ["id", "name", "short", "venue", "sf", "half_width_m", "length_m", "source", "uploaded", "by", "path"]
